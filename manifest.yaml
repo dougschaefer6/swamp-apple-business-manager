@@ -1,0 +1,21 @@
+manifestVersion: 1
+name: "@dougschaefer/apple-business-manager"
+version: "2026.12.14.2"
+description: "Read and administer an Apple Business Manager organization over the Apple Business API. OAuth 2 client-credentials auth with an ES256 JWT client assertion signed in WebCrypto — no JWT library, no native dependencies — with the access token cached in process and, between runs, in an owner-only temp file that is verified (owner and 0600 mode) before reuse; 429 retry for any method and 5xx retry for GET and DELETE only, honouring Retry-After; automatic re-mint on a mid-flight 401; and credentials held to Apple's own https endpoints (account.apple.com for the client assertion, api-business or api-school.apple.com for the token) unless explicitly overridden. Accepts the private key whether it is PKCS#8 or SEC1, detected from the DER rather than the PEM label, because Apple issues a PKCS#8 key under EC PRIVATE KEY armour. Roll the whole organization up in one call — devices tallied by product family, status, and purchase source alongside the device management service inventory. Sweep devices, device management services, blueprints, configurations, users, user groups, organizational units, apps, and packages, each fully paged through links.next and filterable client-side with a CEL selector since the API offers no server-side filtering. Drill into a single device, its AppleCare coverage, its assigned management service, or an enrolled device's OS, storage, FileVault, firewall, lock, and erase state. Read one user, group, organizational unit, app, package, blueprint, configuration, or webhook by ID, check a device's Activation Lock status, and drill into the members of a user group, an organizational unit, or any blueprint relationship. Assign and unassign devices to a device management service as one batched activity and poll it to completion. Create, update, and delete blueprints and their membership, manage webhooks and replay their deliveries, and send device management commands such as lock, erase, and Lost Mode to up to 100 devices and poll the result — every one of those writes, device assignment included, is a dry run by default, destructive ones also need confirm=true, record names and log lines never contain query values (names use method, path, and query keys only, with no value hash), error messages never include a response body outside Apple's JSON:API errors envelope (only status, content type, and length) nor any token-endpoint body, and scrub every sent value from envelope detail text (transformed echoes such as uppercased or base64 values are not guaranteed), and stored request, response, query, and read records mask every value whose key matches the documented secret-key rule (secret, password, token, credential, assertion, auth, cookie, signature, pin, passcode, and compounds such as apikey, accesstoken, or clientsecretvalue). Read the organization audit log over a time window, and reach any unwrapped /v1/ endpoint through an authenticated passthrough whose POST, PATCH, and DELETE are dry runs by default and need confirm=true as well as dryRun=false to send. Works against Apple School Manager by pointing apiBaseUrl at api-school.apple.com and setting the scope to school.api."
+license: MIT
+repository: https://github.com/dougschaefer6/swamp-apple-business-manager
+additionalFiles:
+  - README.md
+  - LICENSE.txt
+labels:
+  - apple
+  - apple-business-manager
+  - apple-school-manager
+  - mdm
+  - device-management
+  - macos
+  - ios
+  - fleet-management
+  - rest
+models:
+  - apple-business-manager/apple-business-manager.ts
