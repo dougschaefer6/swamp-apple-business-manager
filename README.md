@@ -5,10 +5,10 @@ inventory, Activation Lock status, device management services, blueprints and
 their membership, directory objects, content, webhooks, and audit log over the
 Apple Business API. It assigns and unassigns devices to a device management
 service, and it can manage blueprints and webhooks and send device management
-commands, every one of those writes — assignment and the passthrough's
-POST/PATCH/DELETE included — held at a dry run until you opt out.
+commands, with every one of those writes (assignment and the passthrough's
+POST/PATCH/DELETE included) held at a dry run until you opt out.
 
-The same model drives Apple School Manager — point `apiBaseUrl` at
+The same model drives Apple School Manager: point `apiBaseUrl` at
 `https://api-school.apple.com` and set `scope` to `school.api`.
 
 ## Getting credentials
@@ -17,13 +17,14 @@ In Apple Business Manager, an account with the Administrator role creates an API
 account under **Preferences → API**, then generates a key for it. That gives you
 three things:
 
-| Value       | Where it appears                                     | Sensitive |
-| ----------- | ---------------------------------------------------- | --------- |
-| Client ID   | on the API account, `BUSINESSAPI.<uuid>`             | no        |
-| Key ID      | shown when the key is generated                      | no        |
-| Private key | downloaded once, as a `.pem` — it is not shown again | yes       |
+| Value       | Where it appears                                    | Sensitive |
+| ----------- | --------------------------------------------------- | --------- |
+| Client ID   | on the API account, `BUSINESSAPI.<uuid>`            | no        |
+| Key ID      | shown when the key is generated                     | no        |
+| Private key | downloaded once, as a `.pem`; it is not shown again | yes       |
 
-The private key is an EC P-256 key. Put it in a vault; never inline it.
+The private key is an EC P-256 key, and it belongs in a vault rather than inline
+in the model definition:
 
 ```bash
 swamp vault put <vault> abm-private-key --json < AuthKey.pem
@@ -41,6 +42,9 @@ This model reads the DER structure instead of the label, and accepts either
 encoding.
 
 ## Configuration
+
+Only three global arguments are required, and they map directly onto the three
+values above, with the private key wired from the vault entry you just created.
 
 ```yaml
 globalArgs:
@@ -103,24 +107,32 @@ So the token is cached twice over: in-process for the run, and in the temp
 directory for the gap between runs, keyed by a hash of the credential set rather
 than by the credentials themselves. The file is created at mode `0600`, and it
 is only read back while it is a regular file (not a symlink) owned by the
-current user with no group or other permission bits — the name is predictable
-and the temp directory is usually shared, so a file another account planted is
+current user with no group or other permission bits. The name is predictable and
+the temp directory is usually shared, so a file another account planted is
 ignored and never written through. Both token-endpoint and API 429s back off and
 retry, honouring `Retry-After`; API 5xx responses are retried only for GET and
 DELETE, never for a POST or PATCH that Apple may already have applied. Set
 `tokenCache: false` to keep the token in memory only, accepting one mint per
 process.
 
-Treat mints as genuinely scarce. The window is long — measured in tens of
-minutes, not seconds — so once you trip it, backoff won't rescue the current run
-and you simply wait. A burst of exploratory calls with caching off can lock you
-out of new tokens for the better part of an hour while any already-cached token
-keeps working fine. This is also why connectivity testing is a method here
-rather than a pre-flight check.
+Treat mints as scarce. The window is long, measured in tens of minutes rather
+than seconds, so once you trip it, backoff won't rescue the current run and you
+simply wait. A burst of exploratory calls with caching off can lock you out of
+new tokens for the better part of an hour while any already-cached token keeps
+working fine. This is also why connectivity testing is a method here rather than
+a pre-flight check.
 
 ## Methods
 
+I have grouped the methods by the part of Apple Business Manager they touch.
+Reads run immediately, while every method that changes something in the
+organization defaults to a dry run, as described under
+[Writes are dry runs until you say otherwise](#writes-are-dry-runs-until-you-say-otherwise).
+
 ### Organization
+
+The organization-level method is the one to schedule, since it gives a single
+rollup of the whole tenant in one run.
 
 | Method | What it does                                                                                                                                                                                      |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -128,28 +140,39 @@ rather than a pre-flight check.
 
 ### Devices
 
-| Method                    | What it does                                                                                                                                                   |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `listDevices`             | Every device the organization owns — serial, model, product family, purchase source, MAC addresses, assignment status                                          |
-| `getDevice`               | One device by ID (for organization devices, the ID is the serial number)                                                                                       |
-| `getDeviceCoverage`       | AppleCare coverage for one device — plan, status, payment type, dates                                                                                          |
-| `getAssignedService`      | The device management service a device is assigned to, as a full record                                                                                        |
-| `listEnrolledDevices`     | Devices enrolled in Apple's own device management service                                                                                                      |
-| `getEnrolledDeviceDetail` | OS version, storage, last check-in, FileVault, firewall, lock and erase state                                                                                  |
-| `getActivationLockStatus` | Whether a device is Activation Locked, and by its management service (`MDM`) or a personal Apple Account (`USER`) — check it before reassigning or offboarding |
+The device methods read the organization's hardware inventory, AppleCare
+coverage, assignment and Activation Lock state, one device or the full sweep.
+
+| Method                    | What it does                                                                                                                                                  |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listDevices`             | Every device the organization owns: serial, model, product family, purchase source, MAC addresses, assignment status                                          |
+| `getDevice`               | One device by ID (for organization devices, the ID is the serial number)                                                                                      |
+| `getDeviceCoverage`       | AppleCare coverage for one device: plan, status, payment type, dates                                                                                          |
+| `getAssignedService`      | The device management service a device is assigned to, as a full record                                                                                       |
+| `listEnrolledDevices`     | Devices enrolled in Apple's own device management service                                                                                                     |
+| `getEnrolledDeviceDetail` | OS version, storage, last check-in, FileVault, firewall, lock and erase state                                                                                 |
+| `getActivationLockStatus` | Whether a device is Activation Locked, and by its management service (`MDM`) or a personal Apple Account (`USER`); check it before reassigning or offboarding |
 
 ### Device management services
 
-| Method                  | What it does                                                                                                                       |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `listMdmServices`       | MDM servers, Apple Configurator instances, and Apple MDM, with name, type, and created/updated times — no device counts, see below |
-| `getMdmService`         | One service by ID                                                                                                                  |
-| `listMdmServiceDevices` | Device IDs currently assigned to one service — also the only way to get a per-service device count, see below                      |
-| `assignDevices`         | Assign a batch of devices to a service (dry run by default; needs `confirm=true`)                                                  |
-| `unassignDevices`       | Return a batch of devices to the unassigned pool (dry run by default; needs `confirm=true`)                                        |
-| `getActivity`           | Poll an assign or unassign activity to completion                                                                                  |
+These methods cover the MDM servers registered in the organization and the
+assignment of devices to them, which is the one write in this group that most
+deployments will use routinely.
+
+| Method                  | What it does                                                                                                                      |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `listMdmServices`       | MDM servers, Apple Configurator instances, and Apple MDM, with name, type, and created/updated times; no device counts, see below |
+| `getMdmService`         | One service by ID                                                                                                                 |
+| `listMdmServiceDevices` | Device IDs currently assigned to one service, and the only way to get a per-service device count, see below                       |
+| `assignDevices`         | Assign a batch of devices to a service (dry run by default; needs `confirm=true`)                                                 |
+| `unassignDevices`       | Return a batch of devices to the unassigned pool (dry run by default; needs `confirm=true`)                                       |
+| `getActivity`           | Poll an assign or unassign activity to completion                                                                                 |
 
 ### Configuration, directory, and content
+
+This group reads blueprints, configurations, Managed Apple Accounts,
+organizational units and Apps and Books content, and it includes drill methods
+that return the members of one group, unit or blueprint.
 
 | Method                                                                                                         | What it does                                                                                                                             |
 | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -159,7 +182,7 @@ rather than a pre-flight check.
 | `listUserGroups`                                                                                               | User groups                                                                                                                              |
 | `listOrganizationalUnits`                                                                                      | Locations and sites that scope roles and assignment                                                                                      |
 | `listApps` / `listPackages`                                                                                    | Content available through Apps and Books                                                                                                 |
-| `getUser`, `getUserGroup`, `getOrganizationalUnit`, `getApp`, `getPackage`, `getBlueprint`, `getConfiguration` | One object by ID, with an optional `fields` list — cheaper than sweeping the collection and filtering                                    |
+| `getUser`, `getUserGroup`, `getOrganizationalUnit`, `getApp`, `getPackage`, `getBlueprint`, `getConfiguration` | One object by ID, with an optional `fields` list, cheaper than sweeping the collection and filtering                                     |
 | `listUserGroupMembers` / `listOrganizationalUnitUsers`                                                         | The user IDs inside one group or organizational unit                                                                                     |
 | `listBlueprintMembers`                                                                                         | The IDs one blueprint targets, for a chosen `relationship`: `apps`, `configurations`, `packages`, `orgDevices`, `users`, or `userGroups` |
 
@@ -169,6 +192,9 @@ need attributes.
 
 ### Blueprint changes (writes, dry run by default)
 
+The blueprint write methods create, edit, re-member and delete blueprints, and
+each one stores the request it would send until you set `dryRun=false`.
+
 | Method                   | What it does                                                                                                                                                  |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `createBlueprint`        | Create a blueprint, optionally seeded with apps, configurations, packages, devices, users, and user groups. Apple silently drops invalid member IDs on create |
@@ -177,6 +203,9 @@ need attributes.
 | `deleteBlueprint`        | Delete it                                                                                                                                                     |
 
 ### Webhooks
+
+The webhook methods manage Apple's device-event webhooks and let you inspect or
+replay their deliveries, which is the practical way to debug a receiver.
 
 | Method                                              | What it does                                                                                               |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -193,12 +222,18 @@ The documented event types are `ORG_DEVICE_ATTRIBUTE_CHANGED`,
 
 ### Device management commands
 
+Commands go out as a single execution against a batch of serial numbers, and the
+second method polls that execution for its per-device outcome.
+
 | Method                      | What it does                                                                                                                     |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `createMdmCommandExecution` | Send one command to up to 100 devices by serial number (dry run by default)                                                      |
 | `getMdmCommandExecution`    | Poll an execution: accepted and rejected counts, the pending/acknowledged/error summary, and per-device status with error chains |
 
 ### Audit and escape hatch
+
+The last two methods read the organization audit log and give authenticated
+access to any API path the model does not wrap yet.
 
 | Method        | What it does                                                                                                                                                                                                                                                 |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -207,7 +242,7 @@ The documented event types are `ORG_DEVICE_ATTRIBUTE_CHANGED`,
 
 ## Filtering
 
-The Apple collections take `fields[...]` and `limit`, and nothing else — there
+The Apple collections take `fields[...]` and `limit`, and nothing else, as there
 is no server-side filtering. Every list method therefore accepts a `selector`, a
 CEL predicate evaluated client-side against each flattened record:
 
@@ -226,7 +261,7 @@ hit; when the ceiling stops it early, the stored resource carries
 ## Assignment is asynchronous
 
 `assignDevices` and `unassignDevices` submit the whole batch as a single
-activity — one request, not one per device — and Apple processes it in the
+activity (one request, not one per device), and Apple processes it in the
 background. Both are dry runs by default; once sent, both return an activity ID
 immediately:
 
@@ -250,11 +285,11 @@ and device list forward from the record `assignDevices` stored.
 
 ## Writes are dry runs until you say otherwise
 
-Every write — blueprints, webhooks, device management commands, device
-assignment, and the passthrough's POST/PATCH/DELETE — takes `dryRun`, and it
+Every write (blueprints, webhooks, device management commands, device
+assignment, and the passthrough's POST/PATCH/DELETE) takes `dryRun`, and it
 defaults to `true`. A dry run validates the arguments, builds the exact request,
-and stores it as a `mutation` resource with `executed: false` — nothing goes to
-Apple. Set `dryRun=false` to send it.
+and stores it as a `mutation` resource with `executed: false`, and nothing goes
+to Apple. Set `dryRun=false` to send it.
 
 Each mutation record carries the method, path, query, and body that was (or
 would be) sent, masked by the key rule below. The dry-run and send log lines
@@ -385,8 +420,8 @@ is stored as sent, so keep secrets out of unrecognised passthrough fields.
 
 Every request is resolved against `apiBaseUrl` and refused before a token is
 attached unless it stays on that origin: relative paths must start with `/v1/`
-and carry no dot segments, and absolute URLs — which only ever come from Apple's
-own `links.next` — must share the origin and carry no userinfo. A passthrough
+and carry no dot segments, and absolute URLs (which only ever come from Apple's
+own `links.next`) must share the origin and carry no userinfo. A passthrough
 `path` of `https://other.example/x` or `@other.example/x` is rejected rather
 than sent. `apiBaseUrl` must be `https://`.
 
@@ -425,7 +460,7 @@ the stored collection. Verified against a live organization on 2026-08-10.
 
 An API account's role decides which collections it may read, and the API reports
 a shortfall as `403` rather than as an empty list. A 403 from this model
-therefore says the credentials are fine and the role is not — the error text
+therefore says the credentials are fine and the role is not, and the error text
 says so, so it isn't mistaken for an auth failure. Device endpoints need less
 privilege than the user, group, and audit endpoints.
 
@@ -439,11 +474,14 @@ in which case every method also logs a `WARNING` line at info).
 
 Connectivity testing is the `testConnection` **method**, not a check, and that
 is deliberate. Checks run ahead of every method, so a live check turns one token
-mint into a mandatory cost on every single operation — and token mints are the
+mint into a mandatory cost on every single operation, and token mints are the
 scarcest resource this API has. Run `testConnection` when you want to prove the
 credentials and the role work; don't pay for it the rest of the time.
 
 ## Development
+
+Type checking and the test suites run with the Deno binary that ships with
+swamp, from the root of a repo that holds the extension source.
 
 ```bash
 ~/.swamp/deno/deno check extensions/models/apple-business-manager/*.ts
@@ -451,8 +489,8 @@ credentials and the role work; don't pay for it the rest of the time.
 ```
 
 The tests generate throwaway P-256 keys at runtime, so no key material is
-committed. They cover all three PEM shapes — correctly labelled PKCS#8, genuine
-SEC1, and the mislabelled PKCS#8 Apple actually ships — and verify a signed
+committed. They cover all three PEM shapes (correctly labelled PKCS#8, genuine
+SEC1, and the mislabelled PKCS#8 Apple actually ships) and verify a signed
 assertion against its own public key. A second suite covers the write side
 without a tenant: every request body against Apple's documented shape, the
 dry-run and confirm gate, the per-command parameter rules, and secret masking.
@@ -464,4 +502,4 @@ polling.
 
 ## License
 
-MIT
+The extension is released under the MIT license.
